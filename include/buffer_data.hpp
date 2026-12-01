@@ -89,37 +89,21 @@ extern const std::vector<uint16_t> indices;
 namespace uniform {
 
 
-struct UniformBufferObject {
-    glm::mat4 model;
-    glm::mat4 view;
-    glm::mat4 proj;
+struct CameraUbo {
+    alignas(16) glm::vec3 pos;
+    alignas(16) glm::vec3 right;
+    alignas(16) glm::vec3 up;
+    alignas(16) glm::vec3 front;
+    float fov;
 };
 
-struct ComputeUniformBufferObject {
+struct ParameterUbo {
     float deltaTime = 1.0f;
+    float time = 0.0f;
 };
 
 
 } // namespace uniform
-
-
-namespace particle {
-
-
-struct Particle {
-    glm::vec2 position;
-    glm::vec2 velocity;
-    glm::vec4 color;
-};
-
-constexpr uint32_t PARTICLE_COUNT = 16384 * 256;
-
-std::vector<Particle> GenerateInitialParticles(uint32_t width, uint32_t height);
-
-constexpr std::size_t PARTICLES_BUFFER_SIZE = sizeof(Particle) * PARTICLE_COUNT;
-
-
-} // namespace particle
 
 
 } // namespace buffer_data

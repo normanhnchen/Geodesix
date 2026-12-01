@@ -1,6 +1,8 @@
 #pragma once
 
 
+#include <filesystem>
+
 #include "header_inclusions/vulkan.hpp"
 
 #include "vulkan_context.hpp"
@@ -8,7 +10,11 @@
 #include "sync_context.hpp"
 #include "swap_chain.hpp"
 #include "window.hpp"
+#include "camera.hpp"
 
+
+const std::filesystem::path ASSETS_DIR = CMAKE_ASSETS_DIR;
+const std::string ENV_PATH = std::string(ASSETS_DIR / "starmap_16k.exr");
 
 // Forward declaration
 // Used because BufferContext and CommandContext circularly depend on eachother
@@ -20,27 +26,34 @@ public:
         VulkanContext& vulkanContext,
         SyncContext& syncContext,
         SwapChain& swapChain,
-        Window& window
+        Window& window,
+        Camera& camera
     );
 
     void Init();
 
-    void UpdateUniformBuffer(uint32_t frameIndex);
-    void UpdateComputeUniformBuffer(uint32_t frameIndex);
+    void UpdateCameraUbo();
+    void UpdateParameterUbo(float deltaTime);
+    void MapComputeUboMemory(uint32_t frameIndex);
 
     void RetrieveCommandContext(CommandContext& commandContext);
 
     const vk::raii::Buffer& GetVertexBuffer() const;
     const vk::raii::Buffer& GetIndexBuffer() const;
 
-    const vk::raii::DescriptorSetLayout& GetDescriptorSetLayout() const;
-    const std::vector<vk::raii::DescriptorSet>& GetDescriptorSets() const;
+    const vk::raii::DescriptorSetLayout& GetGraphicsDescriptorSetLayout() const;
+    const std::vector<vk::raii::DescriptorSet>& GetGraphicsDescriptorSets() const;
 
     const vk::raii::DescriptorSetLayout& GetComputeDescriptorSetLayout() const;
     const std::vector<vk::raii::DescriptorSet>& GetComputeDescriptorSets() const;
 
     const vk::raii::Image& GetComputeStorageImage() const;
     const vk::raii::Sampler& GetComputeStorageImageSampler() const;
+
+    vk::Extent2D GetComputeStorageImageExtent();
+    
+    bool FramebufferResized();
+    void RecreateComputeStorageImage();
 
     bool m_computeImageInitialized = false;
 
@@ -50,27 +63,26 @@ private:
     SyncContext& m_syncContext;
     SwapChain& m_swapChain;
     Window& m_window;
+    Camera& m_camera;
 
     vk::raii::Buffer m_vertexBuffer = nullptr;
     vk::raii::DeviceMemory m_vertexBufferMemory = nullptr;
 
     vk::raii::Buffer m_indexBuffer = nullptr;
     vk::raii::DeviceMemory m_indexBufferMemory = nullptr;
-
-    std::vector<vk::raii::Buffer> m_uniformBuffers;
-    std::vector<vk::raii::DeviceMemory> m_uniformBuffersMemory;
-    std::vector<void*> m_uniformBuffersMapped;
-
-    vk::raii::DescriptorSetLayout m_descriptorSetLayout = nullptr;
+    
     vk::raii::DescriptorPool m_descriptorPool = nullptr;
-    std::vector<vk::raii::DescriptorSet> m_descriptorSets;
 
-    std::vector<vk::raii::Buffer> m_shaderStorageBuffers;
-    std::vector<vk::raii::DeviceMemory> m_shaderStorageBuffersMemory;
+    vk::raii::DescriptorSetLayout m_graphicsDescriptorSetLayout = nullptr;
+    std::vector<vk::raii::DescriptorSet> m_graphicsDescriptorSets;
 
-    std::vector<vk::raii::Buffer> m_computeUniformBuffers;
-    std::vector<vk::raii::DeviceMemory> m_computeUniformBuffersMemory;
-    std::vector<void*> m_computeUniformBuffersMapped;
+    std::vector<vk::raii::Buffer> m_cameraUbos;
+    std::vector<vk::raii::DeviceMemory> m_cameraUbosMemory;
+    std::vector<void*> m_cameraUbosMapped;
+
+    std::vector<vk::raii::Buffer> m_parameterUbos;
+    std::vector<vk::raii::DeviceMemory> m_parameterUbosMemory;
+    std::vector<void*> m_parameterUbosMapped;
 
     vk::raii::DescriptorSetLayout m_computeDescriptorSetLayout = nullptr;
     std::vector<vk::raii::DescriptorSet> m_computeDescriptorSets;
@@ -79,6 +91,16 @@ private:
     vk::raii::DeviceMemory m_computeStorageImageMemory = nullptr;
     vk::raii::ImageView m_computeStorageImageView = nullptr;
     vk::raii::Sampler m_computeStorageImageSampler = nullptr;
+
+    vk::Extent2D m_computeStorageImageExtent{};
+
+    vk::raii::Image m_envImage = nullptr;
+    vk::raii::DeviceMemory m_envImageMemory = nullptr;
+    vk::raii::ImageView m_envImageView = nullptr;
+    vk::raii::Sampler m_envImageSampler = nullptr;
+
+    buffer_data::uniform::CameraUbo m_cameraUbo{};
+    buffer_data::uniform::ParameterUbo m_parameterUbo{};
 
     std::pair<vk::raii::Buffer, vk::raii::DeviceMemory> CreateBuffer(
         vk::DeviceSize size,
@@ -94,13 +116,11 @@ private:
 
     void CreateVertexBuffer();
     void CreateIndexBuffer();
-    void CreateUniformBuffers();
 
-    void CreateDescriptorSetLayout();
     void CreateDescriptorPool();
-    void CreateDescriptorSets();
 
-    void CreateShaderStorageBuffers();
+    void CreateGraphicsDescriptorSetLayout();
+    void CreateGraphicsDescriptorSets();
 
     void CreateComputeUniformBuffers();
 
@@ -108,4 +128,5 @@ private:
     void CreateComputeDescriptorSets();
 
     void CreateComputeStorageImage();
+    void CreateEnvironmentTexture(const std::string& filePath);
 };

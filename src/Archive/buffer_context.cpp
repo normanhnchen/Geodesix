@@ -8,6 +8,7 @@
 #include "buffer_data.hpp"
 #include "command_context.hpp"
 #include "vk_util.hpp"
+#include "exr_loading.hpp"
 
 
 // Forward declaration
@@ -18,23 +19,24 @@ BufferContext::BufferContext(
     VulkanContext& vulkanContext,
     SyncContext& syncContext,
     SwapChain& swapChain,
-    Window& window
+    Window& window,
+    Camera& camera
 )
     : m_vulkanContext(vulkanContext),
     m_syncContext(syncContext),
     m_swapChain(swapChain),
-    m_window(window) {
+    m_window(window),
+    m_camera(camera) {
 }
 
 void BufferContext::Init() {
     CreateVertexBuffer();
     CreateIndexBuffer();
-    CreateUniformBuffers();
-    CreateShaderStorageBuffers();
+    CreateEnvironmentTexture(ENV_PATH);
     CreateComputeStorageImage();
-    CreateDescriptorSetLayout();
+    CreateGraphicsDescriptorSetLayout();
     CreateDescriptorPool();
-    CreateDescriptorSets();
+    CreateGraphicsDescriptorSets();
     CreateComputeUniformBuffers();
     CreateComputeDescriptorSetLayout();
     CreateComputeDescriptorSets();
@@ -43,42 +45,22 @@ void BufferContext::Init() {
 /**
  * @see https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/00_Descriptor_set_layout_and_buffer.html
  */
-void BufferContext::UpdateUniformBuffer(uint32_t frameIndex) {
-    vk::Extent2D swapChainExtent = m_swapChain.GetExtent();
-
-    static auto startTime = std::chrono::high_resolution_clock::now();
-
-    auto currentTime = std::chrono::high_resolution_clock::now();
-    float time = std::chrono::duration<
-            float, std::chrono::seconds::period
-        >(currentTime - startTime).count();
-
-    buffer_data::uniform::UniformBufferObject ubo{};
-    ubo.model = rotate(
-        glm::mat4(1.0f),
-        time * glm::radians(90.0f),
-        glm::vec3(0.0f, 0.0f, 1.0f)
-    );
-    ubo.view = lookAt(
-        glm::vec3(2.0f, 2.0f, 2.0f),
-        glm::vec3(0.0f, 0.0f, 0.0f),
-        glm::vec3(0.0f, 0.0f, 1.0f)
-    );
-    ubo.proj = glm::perspective(
-        glm::radians(45.0f),
-        static_cast<float>(swapChainExtent.width) / static_cast<float>(swapChainExtent.height),
-        0.1f,
-        10.0f
-    );
-
-    memcpy(m_uniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
+void BufferContext::UpdateCameraUbo() {
+    m_cameraUbo.pos = m_camera.m_pos;
+    m_cameraUbo.right = m_camera.m_right;
+    m_cameraUbo.up = m_camera.m_up;
+    m_cameraUbo.front = m_camera.m_front;
+    m_cameraUbo.fov = m_camera.m_fov;
 }
 
-void BufferContext::UpdateComputeUniformBuffer(uint32_t frameIndex) {
-    buffer_data::uniform::ComputeUniformBufferObject ubo{};
-    // NOTE: USE ARBITRARY DELTA TIME
-    ubo.deltaTime = static_cast<float>(10) * 2.0f;
-    memcpy(m_computeUniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
+void BufferContext::UpdateParameterUbo(float deltaTime) {
+    m_parameterUbo.deltaTime = deltaTime;
+    m_parameterUbo.time += m_parameterUbo.deltaTime;
+}
+
+void BufferContext::MapComputeUboMemory(uint32_t frameIndex) {
+    memcpy(m_cameraUbosMapped[frameIndex], &m_cameraUbo, sizeof(m_cameraUbo));
+    memcpy(m_parameterUbosMapped[frameIndex], &m_parameterUbo, sizeof(m_parameterUbo));
 }
 
 /**
@@ -98,12 +80,12 @@ const vk::raii::Buffer& BufferContext::GetIndexBuffer() const {
     return m_indexBuffer;
 }
 
-const vk::raii::DescriptorSetLayout& BufferContext::GetDescriptorSetLayout() const {
-    return m_descriptorSetLayout;
+const vk::raii::DescriptorSetLayout& BufferContext::GetGraphicsDescriptorSetLayout() const {
+    return m_graphicsDescriptorSetLayout;
 }
 
-const std::vector<vk::raii::DescriptorSet>& BufferContext::GetDescriptorSets() const {
-    return m_descriptorSets;
+const std::vector<vk::raii::DescriptorSet>& BufferContext::GetGraphicsDescriptorSets() const {
+    return m_graphicsDescriptorSets;
 }
 
 const vk::raii::DescriptorSetLayout& BufferContext::GetComputeDescriptorSetLayout() const {
@@ -120,6 +102,49 @@ const vk::raii::Image& BufferContext::GetComputeStorageImage() const {
 
 const vk::raii::Sampler& BufferContext::GetComputeStorageImageSampler() const {
     return m_computeStorageImageSampler;
+}
+
+vk::Extent2D BufferContext::GetComputeStorageImageExtent() {
+    return m_computeStorageImageExtent;
+}
+
+bool BufferContext::FramebufferResized() {
+    int width; int height;
+    m_window.GetFramebufferSize(&width, &height);
+    
+    if (width == 0 || height == 0) {
+        /* Window minimized */
+        return false;
+    }
+
+    vk::Extent2D computeStorageImageExtent = GetComputeStorageImageExtent();
+
+    if (
+        width != computeStorageImageExtent.width ||
+        height != computeStorageImageExtent.height
+    ) {
+        return true;
+    }
+
+    return false;
+}
+
+void BufferContext::RecreateComputeStorageImage() {
+    // Wait for GPU operations to finish before destroying the objects
+    m_vulkanContext.GetDevice().waitIdle();
+
+    m_computeStorageImageSampler = nullptr;
+    m_computeStorageImageView = nullptr;
+    m_computeStorageImage = nullptr;
+    m_computeStorageImageMemory = nullptr;
+
+    m_graphicsDescriptorSets.clear();
+    m_computeDescriptorSets.clear();
+
+    CreateComputeStorageImage();
+    m_computeImageInitialized = false;
+    CreateGraphicsDescriptorSets();
+    CreateComputeDescriptorSets();
 }
 
 /**
@@ -261,37 +286,10 @@ void BufferContext::CreateIndexBuffer() {
 /**
  * @see https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/00_Descriptor_set_layout_and_buffer.html
  */
-void BufferContext::CreateUniformBuffers() {
-    for (size_t i = 0; i < m_syncContext.maxFramesInFlight; i++) {
-        vk::DeviceSize bufferSize = sizeof(buffer_data::uniform::UniformBufferObject);
-        auto [buffer, bufferMem] = CreateBuffer(
-            bufferSize,
-            vk::BufferUsageFlagBits::eUniformBuffer,
-            vk::MemoryPropertyFlagBits::eHostVisible |
-            vk::MemoryPropertyFlagBits::eHostCoherent
-        );
-        m_uniformBuffers.emplace_back(std::move(buffer));
-        m_uniformBuffersMemory.emplace_back(std::move(bufferMem));
-        m_uniformBuffersMapped.emplace_back(
-            m_uniformBuffersMemory.back().mapMemory(0, bufferSize)
-        );
-    }
-}
-
-/**
- * @see https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/00_Descriptor_set_layout_and_buffer.html
- */
-void BufferContext::CreateDescriptorSetLayout() {
+void BufferContext::CreateGraphicsDescriptorSetLayout() {
     const vk::raii::Device& device = m_vulkanContext.GetDevice();
 
-    std::array<vk::DescriptorSetLayoutBinding, 2> layoutBindings = {{
-        {
-            /* UBO */
-            .binding = 0,
-            .descriptorType = vk::DescriptorType::eUniformBuffer,
-            .descriptorCount = 1,
-            .stageFlags = vk::ShaderStageFlagBits::eVertex
-        },
+    std::array<vk::DescriptorSetLayoutBinding, 1> layoutBindings = {{
         {
             /* Combined image sampler */
             .binding = 1,
@@ -306,7 +304,7 @@ void BufferContext::CreateDescriptorSetLayout() {
         .pBindings = layoutBindings.data()
     };
 
-    m_descriptorSetLayout = vk::raii::DescriptorSetLayout(device, layoutInfo);
+    m_graphicsDescriptorSetLayout = vk::raii::DescriptorSetLayout(device, layoutInfo);
 }
 
 /**
@@ -322,10 +320,6 @@ void BufferContext::CreateDescriptorPool() {
             maxFramesInFlight * 2
         ),
         vk::DescriptorPoolSize(
-            vk::DescriptorType::eStorageBuffer,
-            maxFramesInFlight * 2
-        ),
-        vk::DescriptorPoolSize(
             vk::DescriptorType::eStorageImage,
             maxFramesInFlight
         ),
@@ -337,7 +331,7 @@ void BufferContext::CreateDescriptorPool() {
 
     vk::DescriptorPoolCreateInfo poolInfo{
         .flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
-        .maxSets = m_syncContext.maxFramesInFlight,
+        .maxSets = m_syncContext.maxFramesInFlight * 2,
         .poolSizeCount = poolSize.size(),
         .pPoolSizes = poolSize.data()
     };
@@ -348,12 +342,12 @@ void BufferContext::CreateDescriptorPool() {
 /**
  * @see https://docs.vulkan.org/tutorial/latest/05_Uniform_buffers/01_Descriptor_pool_and_sets.html
  */
-void BufferContext::CreateDescriptorSets() {
+void BufferContext::CreateGraphicsDescriptorSets() {
     const vk::raii::Device& device = m_vulkanContext.GetDevice();
 
     std::vector<vk::DescriptorSetLayout> layouts(
         m_syncContext.maxFramesInFlight,
-        *m_descriptorSetLayout
+        *m_graphicsDescriptorSetLayout
     );
     vk::DescriptorSetAllocateInfo allocInfo{
         .descriptorPool = m_descriptorPool,
@@ -361,14 +355,9 @@ void BufferContext::CreateDescriptorSets() {
         .pSetLayouts = layouts.data()
     };
 
-    m_descriptorSets = device.allocateDescriptorSets(allocInfo);
+    m_graphicsDescriptorSets = device.allocateDescriptorSets(allocInfo);
 
     for (size_t i = 0; i < m_syncContext.maxFramesInFlight; i++) {
-        vk::DescriptorBufferInfo bufferInfo{
-            .buffer = m_uniformBuffers[i],
-            .offset = 0,
-            .range = sizeof(buffer_data::uniform::UniformBufferObject)
-        };
         vk::DescriptorImageInfo samplerInfo{
             .sampler = *m_computeStorageImageSampler,
             .imageView = *m_computeStorageImageView,
@@ -377,15 +366,7 @@ void BufferContext::CreateDescriptorSets() {
 
         std::array descriptorWrites{
             vk::WriteDescriptorSet{
-                .dstSet = m_descriptorSets[i],
-                .dstBinding = 0,
-                .dstArrayElement = 0,
-                .descriptorCount = 1,
-                .descriptorType = vk::DescriptorType::eUniformBuffer,
-                .pBufferInfo = &bufferInfo
-            },
-            vk::WriteDescriptorSet{
-                .dstSet = m_descriptorSets[i],
+                .dstSet = m_graphicsDescriptorSets[i],
                 .dstBinding = 1,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -401,62 +382,32 @@ void BufferContext::CreateDescriptorSets() {
 /**
  * @see https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html
  */
-void BufferContext::CreateShaderStorageBuffers() {
-    int width; int height;
-    m_window.GetFramebufferSize(&width, &height);
-
-    m_shaderStorageBuffers.clear();
-    m_shaderStorageBuffersMemory.clear();
-
-    vk::DeviceSize bufferSize = buffer_data::particle::PARTICLES_BUFFER_SIZE;
-
-    // Create a staging buffer used to upload data to the gpu
-    auto [stagingBuffer, stagingBufferMemory] = CreateBuffer(
-        bufferSize,
-        vk::BufferUsageFlagBits::eTransferSrc,
-        vk::MemoryPropertyFlagBits::eHostVisible |
-        vk::MemoryPropertyFlagBits::eHostCoherent
-    );
-
-    std::vector<buffer_data::particle::Particle> particles = buffer_data::particle::GenerateInitialParticles(
-        static_cast<uint32_t>(width), static_cast<uint32_t>(height)
-    );
-
-    void* dataStaging = stagingBufferMemory.mapMemory(0, bufferSize);
-    memcpy(dataStaging, particles.data(), (size_t)bufferSize);
-    stagingBufferMemory.unmapMemory();
-
-    // Copy initial particle data to all storage buffers
-    for (size_t i = 0; i < m_syncContext.maxFramesInFlight; i++) {
-        auto [shaderStorageBufferTemp, shaderStorageBufferTempMemory] = CreateBuffer(
-            bufferSize,
-            vk::BufferUsageFlagBits::eStorageBuffer |
-            vk::BufferUsageFlagBits::eVertexBuffer |
-            vk::BufferUsageFlagBits::eTransferDst,
-            vk::MemoryPropertyFlagBits::eDeviceLocal
-        );
-        CopyBuffer(stagingBuffer, shaderStorageBufferTemp, bufferSize);
-        m_shaderStorageBuffers.emplace_back(std::move(shaderStorageBufferTemp));
-        m_shaderStorageBuffersMemory.emplace_back(std::move(shaderStorageBufferTempMemory));
-    }
-}
-
-/**
- * @see https://docs.vulkan.org/tutorial/latest/11_Compute_Shader.html
- */
 void BufferContext::CreateComputeUniformBuffers() {
     for (size_t i = 0; i < m_syncContext.maxFramesInFlight; i++) {
-        vk::DeviceSize bufferSize = sizeof(buffer_data::uniform::ComputeUniformBufferObject);
-        auto [buffer, bufferMem] = CreateBuffer(
-            bufferSize,
+        vk::DeviceSize cameraUboSize = sizeof(buffer_data::uniform::CameraUbo);
+        auto [cameraUbo, cameraUboMemory] = CreateBuffer(
+            cameraUboSize,
             vk::BufferUsageFlagBits::eUniformBuffer,
             vk::MemoryPropertyFlagBits::eHostVisible |
             vk::MemoryPropertyFlagBits::eHostCoherent
         );
-        m_computeUniformBuffers.emplace_back(std::move(buffer));
-        m_computeUniformBuffersMemory.emplace_back(std::move(bufferMem));
-        m_computeUniformBuffersMapped.emplace_back(
-            m_computeUniformBuffersMemory.back().mapMemory(0, bufferSize)
+        m_cameraUbos.emplace_back(std::move(cameraUbo));
+        m_cameraUbosMemory.emplace_back(std::move(cameraUboMemory));
+        m_cameraUbosMapped.emplace_back(
+            m_cameraUbosMemory.back().mapMemory(0, cameraUboSize)
+        );
+
+        vk::DeviceSize parameterUboSize = sizeof(buffer_data::uniform::ParameterUbo);
+        auto [parameterUbo, parameterUboMemory] = CreateBuffer(
+            parameterUboSize,
+            vk::BufferUsageFlagBits::eUniformBuffer,
+            vk::MemoryPropertyFlagBits::eHostVisible |
+            vk::MemoryPropertyFlagBits::eHostCoherent
+        );
+        m_parameterUbos.emplace_back(std::move(parameterUbo));
+        m_parameterUbosMemory.emplace_back(std::move(parameterUboMemory));
+        m_parameterUbosMapped.emplace_back(
+            m_parameterUbosMemory.back().mapMemory(0, parameterUboSize)
         );
     }
 }
@@ -467,36 +418,36 @@ void BufferContext::CreateComputeUniformBuffers() {
 void BufferContext::CreateComputeDescriptorSetLayout() {
     const vk::raii::Device& device = m_vulkanContext.GetDevice();
 
-    std::array layoutBindings{
-        vk::DescriptorSetLayoutBinding(
-            0,
-            vk::DescriptorType::eUniformBuffer,
-            1,
-            vk::ShaderStageFlagBits::eCompute,
-            nullptr
-        ),
-        vk::DescriptorSetLayoutBinding(
-            1,
-            vk::DescriptorType::eStorageBuffer,
-            1,
-            vk::ShaderStageFlagBits::eCompute,
-            nullptr
-        ),
-        vk::DescriptorSetLayoutBinding(
-            2,
-            vk::DescriptorType::eStorageBuffer,
-            1,
-            vk::ShaderStageFlagBits::eCompute,
-            nullptr
-        ),
-        vk::DescriptorSetLayoutBinding(
-            3,
-            vk::DescriptorType::eStorageImage,
-            1,
-            vk::ShaderStageFlagBits::eCompute, 
-            nullptr
-        )
-    };
+    std::array<vk::DescriptorSetLayoutBinding, 4> layoutBindings {{
+        {
+            /* Camera UBO */
+            .binding = 0,
+            .descriptorType = vk::DescriptorType::eUniformBuffer,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute
+        },
+        {
+            /* Parameter UBO */
+            .binding = 1,
+            .descriptorType = vk::DescriptorType::eUniformBuffer,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        },
+        {
+            /* Compute storage image */
+            .binding = 2,
+            .descriptorType = vk::DescriptorType::eStorageImage,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute, 
+        },
+        {
+            /* Environment map */
+            .binding = 3,
+            .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+            .descriptorCount = 1,
+            .stageFlags = vk::ShaderStageFlagBits::eCompute,
+        }
+    }};
 
     vk::DescriptorSetLayoutCreateInfo layoutInfo{
         .bindingCount = static_cast<uint32_t>(layoutBindings.size()),
@@ -521,66 +472,70 @@ void BufferContext::CreateComputeDescriptorSets() {
     m_computeDescriptorSets = device.allocateDescriptorSets(allocInfo);
 
     for (size_t i = 0; i < maxFramesInFlight; i++) {
-        vk::DescriptorBufferInfo bufferInfo(
-            m_computeUniformBuffers[i],
+        // Camera UBO
+        vk::DescriptorBufferInfo cameraUboInfo{
+            .buffer = m_cameraUbos[i],
+            .offset = 0,
+            .range = sizeof(buffer_data::uniform::CameraUbo)
+        };
+        // Parameter UBO
+        vk::DescriptorBufferInfo parameterUboInfo{
+            m_parameterUbos[i],
             0,
-            sizeof(buffer_data::uniform::ComputeUniformBufferObject)
-        );
-
-        vk::DescriptorBufferInfo storageBufferInfoLastFrame(
-            m_shaderStorageBuffers[(i - 1) % maxFramesInFlight],
-            0,
-            buffer_data::particle::PARTICLES_BUFFER_SIZE
-        );
-        vk::DescriptorBufferInfo storageBufferInfoCurrentFrame(
-            m_shaderStorageBuffers[i],
-            0,
-            buffer_data::particle::PARTICLES_BUFFER_SIZE
-        );
+            sizeof(buffer_data::uniform::ParameterUbo)
+        };
+        // Compute storage image
         vk::DescriptorImageInfo storageImageInfo{
             .imageView = *m_computeStorageImageView,
             .imageLayout = vk::ImageLayout::eGeneral
         };
+        // Environment map
+        vk::DescriptorImageInfo envInfo{
+            .sampler = *m_envImageSampler,
+            .imageView = *m_envImageView,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal
+        };
 
         std::array descriptorWrites{
+            // Camera UBO
             vk::WriteDescriptorSet{
-                .dstSet = *m_computeDescriptorSets[i],
+                .dstSet = m_computeDescriptorSets[i],
                 .dstBinding = 0,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = vk::DescriptorType::eUniformBuffer,
-                .pImageInfo = nullptr,
-                .pBufferInfo = &bufferInfo,
-                .pTexelBufferView = nullptr
+                .pBufferInfo = &cameraUboInfo
             },
+            // Parameter UBO
             vk::WriteDescriptorSet{
                 .dstSet = *m_computeDescriptorSets[i],
                 .dstBinding = 1,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
-                .descriptorType = vk::DescriptorType::eStorageBuffer,
+                .descriptorType = vk::DescriptorType::eUniformBuffer,
                 .pImageInfo = nullptr,
-                .pBufferInfo = &storageBufferInfoLastFrame,
+                .pBufferInfo = &parameterUboInfo,
                 .pTexelBufferView = nullptr
             },
-            vk::WriteDescriptorSet{.dstSet = *m_computeDescriptorSets[i],
-                .dstBinding = 2,
-                .dstArrayElement = 0,
-                .descriptorCount = 1,
-                .descriptorType = vk::DescriptorType::eStorageBuffer,
-                .pImageInfo = nullptr,
-                .pBufferInfo = &storageBufferInfoCurrentFrame,
-                .pTexelBufferView = nullptr
-            },
+            // Compute storage image
             vk::WriteDescriptorSet{
                 .dstSet = *m_computeDescriptorSets[i],
-                .dstBinding = 3,
+                .dstBinding = 2,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
                 .descriptorType = vk::DescriptorType::eStorageImage,
                 .pImageInfo = &storageImageInfo,
                 .pBufferInfo = nullptr,
                 .pTexelBufferView = nullptr
+            },
+            // Environment map
+            vk::WriteDescriptorSet{
+                .dstSet = *m_computeDescriptorSets[i],
+                .dstBinding = 3,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &envInfo
             }
         };
         device.updateDescriptorSets(descriptorWrites, {});
@@ -590,6 +545,7 @@ void BufferContext::CreateComputeDescriptorSets() {
 void BufferContext::CreateComputeStorageImage() {
     int width; int height;
     m_window.GetFramebufferSize(&width, &height);
+    m_computeStorageImageExtent = vk::Extent2D(width, height);
     const vk::raii::Device& device = m_vulkanContext.GetDevice();
     const vk::raii::PhysicalDevice& physicalDevice = m_vulkanContext.GetPhysicalDevice();
 
@@ -642,7 +598,6 @@ void BufferContext::CreateComputeStorageImage() {
     };
     m_computeStorageImageView = vk::raii::ImageView(device, viewInfo);
 
-    vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
     vk::SamplerCreateInfo samplerInfo{
         .magFilter = vk::Filter::eLinear,
         .minFilter = vk::Filter::eLinear,
@@ -654,4 +609,147 @@ void BufferContext::CreateComputeStorageImage() {
     };
 
     m_computeStorageImageSampler = vk::raii::Sampler(device, samplerInfo);
+}
+
+void BufferContext::CreateEnvironmentTexture(const std::string& filePath) {
+    const vk::raii::Device& device = m_vulkanContext.GetDevice();
+    const vk::raii::PhysicalDevice& physicalDevice = m_vulkanContext.GetPhysicalDevice();
+    const vk::raii::CommandPool& commandPool = m_commandContext->GetCommandPool();
+    const vk::raii::Queue& queue = m_vulkanContext.GetQueue();
+
+    ExrImage envExrImage = LoadExr(filePath);
+
+    /* Staging buffer */
+    auto [stagingBuffer, stagingMemory] = CreateBuffer(
+        envExrImage.imageSize,
+        vk::BufferUsageFlagBits::eTransferSrc,
+        vk::MemoryPropertyFlagBits::eHostVisible |
+        vk::MemoryPropertyFlagBits::eHostCoherent
+    );
+    void* mapped = stagingMemory.mapMemory(0, envExrImage.imageSize);
+    memcpy(mapped, envExrImage.pixelData.data(), envExrImage.imageSize);
+    stagingMemory.unmapMemory();
+
+    vk::ImageCreateInfo imageInfo{
+        .imageType = vk::ImageType::e2D,
+        // High precision color format to prevent color compression and color banding
+        .format = vk::Format::eR32G32B32A32Sfloat,
+        .extent = {
+            envExrImage.width,
+            envExrImage.height,
+            1
+        },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = vk::SampleCountFlagBits::e1,
+        .tiling = vk::ImageTiling::eOptimal,
+        .usage = vk::ImageUsageFlagBits::eSampled |
+            vk::ImageUsageFlagBits::eTransferDst,
+        .sharingMode = vk::SharingMode::eExclusive,
+        .initialLayout = vk::ImageLayout::eUndefined
+    };
+
+    m_envImage = vk::raii::Image(device, imageInfo);
+
+    vk::MemoryRequirements memRequirements = m_envImage.getMemoryRequirements();
+    vk::MemoryAllocateInfo allocInfo{
+        .allocationSize = memRequirements.size,
+        .memoryTypeIndex = vk_util::FindMemoryType(
+            memRequirements.memoryTypeBits,
+            vk::MemoryPropertyFlagBits::eDeviceLocal,
+            physicalDevice
+        )
+    };
+    m_envImageMemory = vk::raii::DeviceMemory(device, allocInfo);
+    m_envImage.bindMemory(m_envImageMemory, 0);
+
+    vk::ImageViewCreateInfo viewInfo{
+        .image = *m_envImage,
+        .viewType = vk::ImageViewType::e2D,
+        // Must match the image's format exactly since the image object has an immutable format
+        .format = vk::Format::eR32G32B32A32Sfloat,
+        .subresourceRange = {
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .baseMipLevel = 0,
+            .levelCount = 1,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        }
+    };
+    m_envImageView = vk::raii::ImageView(device, viewInfo);
+
+    vk::PhysicalDeviceProperties physicalDeviceProperties = physicalDevice.getProperties();
+    vk::SamplerCreateInfo samplerInfo{
+        .magFilter = vk::Filter::eLinear,
+        .minFilter = vk::Filter::eLinear,
+        .mipmapMode = vk::SamplerMipmapMode::eLinear,
+        .addressModeU = vk::SamplerAddressMode::eClampToEdge,
+        .addressModeV = vk::SamplerAddressMode::eClampToEdge,
+        .addressModeW = vk::SamplerAddressMode::eClampToEdge,
+        .anisotropyEnable = vk::False,
+        // .maxAnisotropy = physicalDeviceProperties.limits.maxSamplerAnisotropy
+    };
+
+    m_envImageSampler = vk::raii::Sampler(device, samplerInfo);
+
+    vk::CommandBufferAllocateInfo cmdInfo{
+        .commandPool = commandPool,
+        .level = vk::CommandBufferLevel::ePrimary,
+        .commandBufferCount = 1
+    };
+    vk::raii::CommandBuffer commandBuffer = std::move(device.allocateCommandBuffers(cmdInfo).front());
+    commandBuffer.begin({
+        .flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit
+    });
+
+    vk_util::TransitionImageLayoutGeneric(
+        *m_envImage,
+        commandBuffer,
+        vk::ImageLayout::eUndefined,
+        vk::ImageLayout::eTransferDstOptimal,
+        {},
+        vk::AccessFlagBits2::eTransferWrite,
+        vk::PipelineStageFlagBits2::eTopOfPipe,
+        vk::PipelineStageFlagBits2::eAllTransfer
+    );
+
+    vk::BufferImageCopy region{
+        .bufferOffset = 0,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = {
+            .aspectMask = vk::ImageAspectFlagBits::eColor,
+            .mipLevel = 0,
+            .baseArrayLayer = 0,
+            .layerCount = 1
+        },
+        .imageOffset = {0, 0, 0},
+        .imageExtent = {envExrImage.width, envExrImage.height, 1}
+    };
+    commandBuffer.copyBufferToImage(
+        *stagingBuffer,
+        *m_envImage,
+        vk::ImageLayout::eTransferDstOptimal,
+        region
+    );
+
+    vk_util::TransitionImageLayoutGeneric(
+        *m_envImage,
+        commandBuffer,
+        vk::ImageLayout::eTransferDstOptimal,
+        vk::ImageLayout::eShaderReadOnlyOptimal,
+        vk::AccessFlagBits2::eTransferWrite,
+        vk::AccessFlagBits2::eShaderSampledRead,
+        vk::PipelineStageFlagBits2::eAllTransfer,
+        vk::PipelineStageFlagBits2::eComputeShader
+    );
+
+    commandBuffer.end();
+
+    queue.submit(vk::SubmitInfo{
+        .commandBufferCount = 1,
+        .pCommandBuffers = &*commandBuffer
+    }, nullptr);
+    // Wait until the info is submitted
+    queue.waitIdle();
 }

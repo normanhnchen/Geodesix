@@ -14,12 +14,19 @@
 #include "application.hpp"
 
 
+/* Window dimensions */
+constexpr uint32_t WIDTH  = 800;
+constexpr uint32_t HEIGHT = 600;
+
 /**
  * @brief Runs the application.
  * 
  * @see https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/00_Base_code.html
  */
 void Application::Run() {
+    m_camera.Init();
+    m_window.SetResolution(WIDTH, HEIGHT);
+    m_window.SetTitle("Geodesix");
     m_window.Init();
     InitVulkan();
     MainLoop();
@@ -48,7 +55,15 @@ void Application::InitVulkan() {
  * calls.
  */
 void Application::MainLoop() {
+    float lastTime = 0.0f;
+    float currentTime = 0.0f;
     while (!m_window.ShouldClose()) {
+        float currentTime = static_cast<float>(glfwGetTime());
+        float deltaTime = static_cast<float>(currentTime - lastTime);
+        lastTime = currentTime;
+
+        m_camera.UpdateZoom(deltaTime);
+
         m_window.PollEvents();
         m_renderer.DrawFrame();
     }

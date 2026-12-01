@@ -13,6 +13,8 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 find_package(Vulkan REQUIRED)
 find_package(glfw3 3.3 REQUIRED)
 find_package(glm CONFIG REQUIRED)
+find_package(Imath REQUIRED)
+find_package(OpenEXR REQUIRED)
 
 add_executable(Geodesix
     src/main.cpp
@@ -27,12 +29,16 @@ add_executable(Geodesix
     src/vk_util.cpp
     src/buffer_data.cpp
     src/buffer_context.cpp
+    src/exr_loading.cpp
+    src/camera.cpp
 )
 
 target_link_libraries(Geodesix PRIVATE
     Vulkan::Vulkan
     glfw
     glm::glm
+    OpenEXR::OpenEXR
+    Imath::Imath
 )
 
 # Locate the glslangValidator (the GLSL -> SPIR-V compiler that comes with the Vulkan SDK)
@@ -101,6 +107,9 @@ add_custom_target(Shaders ALL DEPENDS ${SPIRV_BINARY_FILES})
 add_dependencies(Geodesix Shaders)
 
 # Define the SPIR-V compiled binaries for the CPU side to use
-target_compile_definitions(Geodesix PRIVATE CMAKE_SHADER_SPIRV_DIR="${SPIR_V_DIR}")
+target_compile_definitions(Geodesix PRIVATE
+    CMAKE_SHADER_SPIRV_DIR="${SPIR_V_DIR}"
+    CMAKE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/src/assets/"
+)
 
 target_include_directories(Geodesix PRIVATE include)

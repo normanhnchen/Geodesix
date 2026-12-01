@@ -37,7 +37,7 @@ void CommandContext::RecordCommandBuffer(uint32_t imageIndex, uint32_t frameInde
     const vk::raii::PipelineLayout& pipelineLayout = m_pipeline.GetGraphicsPipelineLayout();
     const vk::raii::Buffer& vertexBuffer = m_bufferContext.GetVertexBuffer();
     const vk::raii::Buffer& indexBuffer = m_bufferContext.GetIndexBuffer();
-    const std::vector<vk::raii::DescriptorSet>& descriptorSets = m_bufferContext.GetDescriptorSets();
+    const std::vector<vk::raii::DescriptorSet>& graphicsDescriptorSets = m_bufferContext.GetGraphicsDescriptorSets();
 
     auto &commandBuffer = m_commandBuffers[frameIndex];
     commandBuffer.begin({});
@@ -114,7 +114,7 @@ void CommandContext::RecordCommandBuffer(uint32_t imageIndex, uint32_t frameInde
         vk::PipelineBindPoint::eGraphics,
         pipelineLayout,
         0,
-        *descriptorSets[frameIndex],
+        *graphicsDescriptorSets[frameIndex],
         nullptr
     );
     
@@ -193,7 +193,13 @@ void CommandContext::RecordComputeCommandBuffer(uint32_t imageIndex, uint32_t fr
         range
     );
 
-    commandBuffer.dispatch(buffer_data::particle::PARTICLE_COUNT / 256, 1, 1);
+    constexpr uint32_t LOCAL_SIZE = 16;
+    vk::Extent2D computeStorageImageExtent = m_bufferContext.GetComputeStorageImageExtent();
+    /* Apply ceiling function */
+    uint32_t localGroupsX = (computeStorageImageExtent.width + LOCAL_SIZE - 1) / LOCAL_SIZE;
+    uint32_t localGroupsY = (computeStorageImageExtent.height + LOCAL_SIZE - 1) / LOCAL_SIZE;
+    
+    commandBuffer.dispatch(localGroupsX, localGroupsY, 1);
 
     // Compute storage image: eGeneral -> eShaderReadOnlyOptimal
     vk_util::TransitionImageLayoutGeneric(
