@@ -2,7 +2,7 @@
 website/site/
 
 # Assets
-src/assets/
+assets/
 
 # Prerequisites
 *.d

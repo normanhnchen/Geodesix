@@ -18,19 +18,6 @@ find_package(OpenEXR REQUIRED)
 
 add_executable(Geodesix
     src/main.cpp
-    src/application.cpp
-    src/window.cpp
-    src/vulkan_context.cpp
-    src/swap_chain.cpp
-    src/renderer.cpp
-    src/pipeline.cpp
-    src/sync_context.cpp
-    src/command_context.cpp
-    src/vk_util.cpp
-    src/buffer_data.cpp
-    src/buffer_context.cpp
-    src/exr_loading.cpp
-    src/camera.cpp
 )
 
 target_link_libraries(Geodesix PRIVATE
@@ -109,7 +96,7 @@ add_dependencies(Geodesix Shaders)
 # Define the SPIR-V compiled binaries for the CPU side to use
 target_compile_definitions(Geodesix PRIVATE
     CMAKE_SHADER_SPIRV_DIR="${SPIR_V_DIR}"
-    CMAKE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/src/assets/"
+    CMAKE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/"
 )
 
 target_include_directories(Geodesix PRIVATE include)
