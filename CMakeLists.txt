@@ -18,6 +18,11 @@ find_package(OpenEXR REQUIRED)
 
 add_executable(Geodesix
     src/main.cpp
+    src/app/app.cpp
+    src/app/window.cpp
+    src/renderer/renderer.cpp
+    src/renderer/vulkan/context.cpp
+    src/renderer/camera/camera.cpp
 )
 
 target_link_libraries(Geodesix PRIVATE
@@ -99,4 +104,6 @@ target_compile_definitions(Geodesix PRIVATE
     CMAKE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/"
 )
 
-target_include_directories(Geodesix PRIVATE include)
+target_include_directories(Geodesix PRIVATE
+    "${PROJECT_SOURCE_DIR}/src"
+)
