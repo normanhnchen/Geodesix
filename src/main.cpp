@@ -11,14 +11,14 @@ import vulkan_hpp;
 #include <cstdlib>
 
 #include "main.hpp"
-#include "app/app.cpp"
+#include "app/app.hpp"
 
 int main() {
     try {
         App app;
         app.init();
         app.run();
-        app.destroy();
+        app.terminate();
     } catch (const std::exception& e) {
         std::cerr << e.what() << std::endl;
         return EXIT_FAILURE;

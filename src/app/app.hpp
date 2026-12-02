@@ -6,9 +6,8 @@ class App {
 public:
     void init();
     void run();
-    void destroy();
-
-    Window m_window;
+    void terminate();
 
 private:
+    Window m_window;
 };

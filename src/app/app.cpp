@@ -6,9 +6,11 @@ void App::init() {
 }
 
 void App::run() {
-
+    while (m_window.shouldRun()) {
+        m_window.pollEvents();
+    }
 }
 
-void App::destroy() {
-    m_window.destroy();
+void App::terminate() {
+    m_window.terminate();
 }
