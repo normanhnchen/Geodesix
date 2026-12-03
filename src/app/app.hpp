@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/window.hpp"
+#include "renderer/vulkan/context.hpp"
 
 class App {
 public:
@@ -10,4 +11,5 @@ public:
 
 private:
     Window m_window;
+    VulkanContext m_vkContext;
 };

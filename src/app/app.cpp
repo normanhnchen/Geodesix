@@ -3,6 +3,7 @@
 
 void App::init() {
     m_window.init();
+    m_vkContext.init();
 }
 
 void App::run() {
