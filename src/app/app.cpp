@@ -3,7 +3,7 @@
 
 void App::init() {
     m_window.init();
-    m_vkContext.init();
+    m_vulkanContext.init();
 }
 
 void App::run() {

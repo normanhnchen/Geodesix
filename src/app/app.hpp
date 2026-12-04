@@ -11,5 +11,5 @@ public:
 
 private:
     Window m_window;
-    VulkanContext m_vkContext;
+    VulkanContext m_vulkanContext;
 };

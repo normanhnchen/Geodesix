@@ -1,11 +1,7 @@
 #pragma once
 
-#define VULKAN_HPP_NO_STRUCT_CONSTRUCTORS
-#if defined(__INTELLISENSE__) || !defined(USE_CPP20_MODULES)
-#include <vulkan/vulkan_raii.hpp>
-#else
-import vulkan_hpp;
-#endif
+#include <include/vulkan.hpp>
+#include <renderer/vulkan/validation_layers.hpp>
 
 class VulkanContext {
 public:
@@ -15,8 +11,10 @@ public:
 
 private:
     void createInstance();
-    const char** getGlfwExtensions(uint32_t& extensionCount);
+    std::vector<const char*> getRequiredInstanceExtensions();
+    std::vector<const char*> getRequiredGlfwInstanceExtensions();
 
     vk::raii::Context m_context;
     vk::raii::Instance m_instance = nullptr;
+    ValidationLayers m_validationLayers;
 };

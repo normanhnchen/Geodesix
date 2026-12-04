@@ -22,7 +22,10 @@ add_executable(Geodesix
     src/app/window.cpp
     src/renderer/renderer.cpp
     src/renderer/vulkan/context.cpp
+    src/renderer/vulkan/validation_layers.cpp
     src/renderer/camera/camera.cpp
+    src/include/glfw.hpp
+    src/include/vulkan.hpp
 )
 
 target_link_libraries(Geodesix PRIVATE
